@@ -695,6 +695,7 @@ const MAX_TILE_SPEED = 0.1578;
 const SCARED_TIME = 420;            // frames poachers stay scared after a power pellet
 const SCARED_LOSS_PER_STAGE = 40;   // scared time shrinks by this much each stage
 const MIN_SCARED_TIME = 180;        // ...but never goes below this
+const POACHER_RELEASE_GAP = 6;       // six frames = 0.1 seconds between released poachers
 
 // frames before each poacher leaves the house (one number per poacher)
 const POACHER_DELAYS = [0, 150, 300, 450];
@@ -891,10 +892,11 @@ function setup() {
   gameCanvas.elt.style.display = 'block';
   gameCanvas.elt.style.touchAction = 'none';
   if ('PointerEvent' in window) {
-    gameCanvas.elt.addEventListener('pointerdown', gamePointerDown, { passive: false });
-    gameCanvas.elt.addEventListener('pointermove', gamePointerMove, { passive: false });
-    gameCanvas.elt.addEventListener('pointerup', gamePointerUp, { passive: false });
-    gameCanvas.elt.addEventListener('pointercancel', gamePointerCancel, { passive: false });
+    // Listen on the whole page so swipes work even when they start outside the maze.
+    window.addEventListener('pointerdown', gamePointerDown, { passive: false, capture: true });
+    window.addEventListener('pointermove', gamePointerMove, { passive: false, capture: true });
+    window.addEventListener('pointerup', gamePointerUp, { passive: false, capture: true });
+    window.addEventListener('pointercancel', gamePointerCancel, { passive: false, capture: true });
   }
   fitCanvasToWindow();
   if (window.visualViewport) {
@@ -932,7 +934,9 @@ function gamePointerDown(event) {
   GameAudio.unlock();
   gamePointer = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, title: state === 'title' };
   if (gamePointer.title) { pressAction(); }
-  if (gameCanvas.elt.setPointerCapture) { gameCanvas.elt.setPointerCapture(event.pointerId); }
+  if (gameCanvas.elt.setPointerCapture) {
+    try { gameCanvas.elt.setPointerCapture(event.pointerId); } catch (e) { /* window listeners still track the swipe */ }
+  }
 }
 
 function gamePointerMove(event) {
@@ -1044,10 +1048,11 @@ function resetActors() {
   fright = 0;
   const k = max(0.4, 1 - DELAY_SHRINK_PER_STAGE * stage);
   poachers = POACHER_STARTS.map((s, i) => Object.assign(mk(s[0], s[1]), {
+    homeC: s[0], homeR: s[1],
     delay: POACHER_DELAYS[i] * k,
     leaving: i > 0,        // true = still needs to get out of the house
     scared: false,
-    captured: false,        // eaten poachers wait in the house until fear ends
+    captured: false,        // eaten poachers wait at their own home spot until fear ends
     color: POACHER_SHIRTS[i % POACHER_SHIRTS.length]
   }));
   state = 'getready';
@@ -1182,14 +1187,13 @@ function update() {
   if (fright > 0) {
     fright--;
     if (fright === 0) {
-      poachers.forEach(p => {
-        p.scared = false;
-        if (p.captured) {
-          p.captured = false;
-          p.leaving = true;
-          p.delay = 0;
-        }
+      const captured = poachers.filter(p => p.captured);
+      captured.forEach((p, i) => {
+        p.captured = false;
+        p.leaving = true;
+        p.delay = i * POACHER_RELEASE_GAP;
       });
+      poachers.forEach(p => { p.scared = false; });
     }
   }
 
@@ -1212,7 +1216,7 @@ function update() {
       if (p.scared) {
         score += EAT_POACHER_POINTS;
         GameAudio.eatPoacher();
-        Object.assign(p, mk(HOUSE_SPOT[0], HOUSE_SPOT[1]), {
+        Object.assign(p, mk(p.homeC, p.homeR), {
           delay: 0, leaving: false, scared: true, captured: true
         });
       } else {

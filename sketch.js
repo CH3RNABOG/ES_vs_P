@@ -829,10 +829,9 @@ const MAZE = [
 const TILE = 20;                    // size of one maze square in pixels
 const TUNNEL_ROW = 14;              // the row that wraps around
 const ANIMAL_START = [13, 23];      // where the animal starts
-// where each poacher starts (one per entry in POACHER_DELAYS). The first
-// starts outside the house; the others wait inside until their delay ends.
-const POACHER_STARTS = [[13, 11], [12, 14], [14, 14], [15, 14]];
-const HOUSE_SPOT = [13, 14];        // where an eaten poacher goes back to
+// Each poacher has a separate starting slot inside the house.
+const HOUSE_SPOT = [13, 14];        // green poacher's starting slot
+const POACHER_STARTS = [HOUSE_SPOT, [12, 14], [14, 14], [15, 14]];
 const EXIT_SPOT = [13, 11];         // the spot just outside the house door
 
 
@@ -1050,7 +1049,7 @@ function resetActors() {
   poachers = POACHER_STARTS.map((s, i) => Object.assign(mk(s[0], s[1]), {
     homeC: s[0], homeR: s[1],
     delay: POACHER_DELAYS[i] * k,
-    leaving: i > 0,        // true = still needs to get out of the house
+    leaving: true,         // all poachers leave through the house door
     scared: false,
     captured: false,        // eaten poachers wait at their own home spot until fear ends
     color: POACHER_SHIRTS[i % POACHER_SHIRTS.length]

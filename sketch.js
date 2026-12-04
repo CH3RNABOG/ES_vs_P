@@ -866,6 +866,7 @@ function inBonus() {
 //  5. SETUP, NEW GAME, STAGE FLOW
 
 let gameCanvas;
+let gamePointer = null;
 
 function setup() {
   let viewportMeta = document.querySelector('meta[name="viewport"]');
@@ -889,6 +890,12 @@ function setup() {
   gameCanvas = createCanvas(COLS * T, ROWS * T + HUD);
   gameCanvas.elt.style.display = 'block';
   gameCanvas.elt.style.touchAction = 'none';
+  if ('PointerEvent' in window) {
+    gameCanvas.elt.addEventListener('pointerdown', gamePointerDown, { passive: false });
+    gameCanvas.elt.addEventListener('pointermove', gamePointerMove, { passive: false });
+    gameCanvas.elt.addEventListener('pointerup', gamePointerUp, { passive: false });
+    gameCanvas.elt.addEventListener('pointercancel', gamePointerCancel, { passive: false });
+  }
   fitCanvasToWindow();
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', fitCanvasToWindow);
@@ -908,6 +915,48 @@ function fitCanvasToWindow() {
   const scale = Math.min(availableWidth / gameWidth, availableHeight / gameHeight);
   gameCanvas.elt.style.width = Math.floor(gameWidth * scale) + 'px';
   gameCanvas.elt.style.height = Math.floor(gameHeight * scale) + 'px';
+  gameCanvas.elt.style.transform = '';
+}
+
+function canvasPointFromPointer(event) {
+  const rect = gameCanvas.elt.getBoundingClientRect();
+  return [
+    (event.clientX - rect.left) * width / rect.width,
+    (event.clientY - rect.top) * height / rect.height
+  ];
+}
+
+function gamePointerDown(event) {
+  if (event.pointerType === 'mouse') return;
+  event.preventDefault();
+  GameAudio.unlock();
+  gamePointer = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, title: state === 'title' };
+  if (gamePointer.title) { pressAction(); }
+  if (gameCanvas.elt.setPointerCapture) { gameCanvas.elt.setPointerCapture(event.pointerId); }
+}
+
+function gamePointerMove(event) {
+  if (!gamePointer || event.pointerId !== gamePointer.id) return;
+  event.preventDefault();
+  const dx = event.clientX - gamePointer.x, dy = event.clientY - gamePointer.y;
+  if (!gamePointer.title && !gamePointer.moved && Math.max(Math.abs(dx), Math.abs(dy)) >= 10 && !paused) {
+    setWant(Math.abs(dx) > Math.abs(dy) ? [dx > 0 ? 1 : -1, 0] : [0, dy > 0 ? 1 : -1]);
+    gamePointer.moved = true;
+  }
+}
+
+function gamePointerUp(event) {
+  if (!gamePointer || event.pointerId !== gamePointer.id) return;
+  event.preventDefault();
+  const pointer = gamePointer;
+  gamePointer = null;
+  if (pointer.title || pointer.moved) return;
+  const point = canvasPointFromPointer(event);
+  if (!handlePauseTap(point[0], point[1])) { pressAction(); }
+}
+
+function gamePointerCancel(event) {
+  if (gamePointer && event.pointerId === gamePointer.id) { gamePointer = null; }
 }
 
 function windowResized() {
@@ -1299,7 +1348,7 @@ function drawTitle() {
   textSize(15);
   text('Eat every pellet. Orange pellets scare the poachers.', width / 2, 510);
   textSize(13);
-  text('Swipe or arrows to move   |   P = pause   |   M = mute', width / 2, 535);
+  text('Swipe or arrows to move   |   P = pause', width / 2, 535);
   textSize(12);
   text('Bonus rounds: beat the clock for an extra life!', width / 2, 557);
   if (frameCount % 60 < 40) {
@@ -1941,6 +1990,7 @@ function keyPressed() {
 }
 
 function touchStarted() {
+  if ('PointerEvent' in window) return false;
   GameAudio.unlock();
   touchX = mouseX;
   touchY = mouseY;
@@ -1954,13 +2004,14 @@ function touchMoved() {
 }
 
 function touchEnded() {
+  if ('PointerEvent' in window) return false;
   GameAudio.unlock();
   if (titleTouchHandled) {
     titleTouchHandled = false;
     return false;
   }
   const dx = mouseX - touchX, dy = mouseY - touchY;
-  if (max(abs(dx), abs(dy)) > 20) {
+  if (max(abs(dx), abs(dy)) > 8) {
     if (!paused) { setWant(abs(dx) > abs(dy) ? [dx > 0 ? 1 : -1, 0] : [0, dy > 0 ? 1 : -1]); }
   } else if (!handlePauseTap(mouseX, mouseY)) {
     pressAction();

@@ -726,7 +726,7 @@ const BONUS_PLAYER_SPEED = 0.16;    // pangolin speed in tiles per frame
 const BONUS_BUG_POINTS = 20;        // points per ant / termite
 const BONUS_BIG_BUG_POINTS = 100;   // points per big glowing bug (the 4 corner ones)
 const BONUS_CLEAR_POINTS = 1000;    // bonus points for eating every bug
-const BONUS_INTRO_FRAMES = 150;     // "BONUS ROUND!" intro pause
+const BONUS_INTRO_FRAMES = 600;     // 10-second pangolin intro card (tap to skip)
 const BONUS_END_FRAMES = 180;       // results pause
 const BONUS_WALL = ['#5e4630', '#8b6b4a'];   // maze wall colors in the bonus round
 
@@ -778,7 +778,11 @@ const SPECIES = [
 ];
 
 // the bonus round's star (not part of the stage list)
-const PANGOLIN = { name: 'Sunda Pangolin', face: pangolinFace };
+const PANGOLIN = {
+  name: 'Sunda Pangolin', status: 'Critically Endangered', badge: '#d03a2a',
+  blurb: 'Across Southeast Asia, Sunda pangolins use long, sticky tongues to eat ants and termites. Hunting for meat and scales, along with habitat loss, threatens this species.',
+  face: pangolinFace
+};
 
 
 
@@ -1258,6 +1262,20 @@ function draw() {
     drawCard();
     return;
   }
+  if (state === 'bonusIntro') {
+    const resumeCountThisFrame = !paused && resumeCountdown > 0;
+    if (!paused && !resumeCountThisFrame) {
+      stateT--;
+      if (stateT <= 0) { state = 'bonusPlay'; }
+    }
+    drawBonusCard();
+    if (resumeCountThisFrame) {
+      drawResumeCountdown(Math.ceil(resumeCountdown / 60));
+      resumeCountdown--;
+    }
+    if (paused) { drawPauseMenu(); }
+    return;
+  }
 
   // maze states (nothing moves while paused or during the resume countdown)
   const resumeCountThisFrame = !paused && resumeCountdown > 0;
@@ -1276,9 +1294,6 @@ function draw() {
     if (stateT <= 0) {
       if (lives > 0) { resetActors(); } else { state = 'over'; }
     }
-  } else if (state === 'bonusIntro') {
-    stateT--;
-    if (stateT <= 0) { state = 'bonusPlay'; }
   } else if (state === 'bonusPlay') {
     updateBonus();
   } else if (state === 'bonusEnd') {
@@ -1310,9 +1325,6 @@ function draw() {
     banner('STAGE CLEARED!', bonusNext ? 'BONUS ROUND next!' : 'Next: ' + nxt().name + ' (' + nxt().status + ')');
   }
   if (state === 'over') { drawGameOver(); }
-  if (state === 'bonusIntro') {
-    banner('BONUS ROUND!', 'Eat every ant & termite before time runs out: +1 life!');
-  }
   if (state === 'bonusEnd') {
     if (bonusWon) {
       banner('BONUS COMPLETE!', bonusGotLife ? 'EXTRA LIFE! +' + BONUS_CLEAR_POINTS + ' points'
@@ -1402,6 +1414,45 @@ function drawCard() {
     fill(TITLE_COLOR);
     textSize(20);
     text('PRESS SPACE OR TAP TO START', width / 2, height - 28);
+  }
+}
+
+// ---- Sunda Pangolin bonus-round intro card ----
+function drawBonusCard() {
+  const sp = PANGOLIN;
+  noStroke();
+  textAlign(CENTER, CENTER);
+  fill(TITLE_COLOR);
+  textSize(22);
+  text('BONUS ROUND', width / 2, 55);
+
+  fill(BONUS_WALL[0]);
+  circle(width / 2, 230, 310);
+  fill(BONUS_WALL[1]);
+  circle(width / 2, 230, 260);
+  drawAnimal(width / 2, 230, 9, 0.5 + 0.5 * sin(frameCount * 0.1), 'pangolin');
+
+  fill('#ffffff');
+  textSize(40);
+  text(sp.name, width / 2, 415);
+
+  textSize(18);
+  const badgeWidth = textWidth(sp.status) + 36;
+  fill(sp.badge);
+  rect(width / 2 - badgeWidth / 2, 450, badgeWidth, 32, 16);
+  fill(BG_COLOR);
+  text(sp.status, width / 2, 467);
+
+  fill(TEXT_COLOR);
+  textSize(15);
+  textAlign(CENTER, TOP);
+  text(sp.blurb, 50, 505, width - 100, 88);
+
+  if (frameCount % 60 < 40) {
+    textAlign(CENTER, CENTER);
+    fill(TITLE_COLOR);
+    textSize(18);
+    text('PRESS SPACE OR TAP TO BEGIN BONUS ROUND', width / 2, height - 28);
   }
 }
 
@@ -1884,8 +1935,18 @@ function pangolinFace(m) {
   circle(4, -1.5, 2.6);
   circle(-1.5, 3.5, 1.1);
   circle(1.5, 3.5, 1.1);
-  fill('#c9707a');                       // mouth
-  ellipse(0, 8.5, 3, 1 + m * 3);
+  // The tongue retracts as the mouth closes and extends as it opens.
+  const tongueLength = m * 9;
+  if (tongueLength > 1.4) {
+    const tongueTip = 8.5 + tongueLength;
+    stroke('#d8667c');
+    strokeWeight(1.8);
+    strokeCap(ROUND);
+    line(0, 8.5, 0, tongueTip);
+    noStroke();
+    fill('#e990a1');
+    ellipse(0, tongueTip, 2.6, 2.6);
+  }
 }
 
 // draws an animal's face at (x, y). s = size multiplier.
@@ -2025,7 +2086,7 @@ function touchEnded() {
 // desktop: click the pause button / pause menu items with the mouse
 function mouseClicked() {
   GameAudio.unlock();
-  if (!handlePauseTap(mouseX, mouseY) && state === 'title') { pressAction(); }
+  if (!handlePauseTap(mouseX, mouseY) && (state === 'title' || state === 'bonusIntro')) { pressAction(); }
 } 
 
 

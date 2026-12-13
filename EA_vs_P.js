@@ -1162,8 +1162,12 @@ function gamePointerMove(event) {
   if (!gamePointer || event.pointerId !== gamePointer.id) return;
   event.preventDefault();
   const dx = event.clientX - gamePointer.x, dy = event.clientY - gamePointer.y;
-  if (!gamePointer.title && !gamePointer.moved && Math.max(Math.abs(dx), Math.abs(dy)) >= 10 && !paused) {
-    setWant(Math.abs(dx) > Math.abs(dy) ? [dx > 0 ? 1 : -1, 0] : [0, dy > 0 ? 1 : -1]);
+  if (!gamePointer.title && !gamePointer.moved && Math.max(Math.abs(dx), Math.abs(dy)) >= 10) {
+    if (paused) {
+      secretSwipe(dx, dy);               // swipes in the pause menu feed the secret code
+    } else {
+      setWant(Math.abs(dx) > Math.abs(dy) ? [dx > 0 ? 1 : -1, 0] : [0, dy > 0 ? 1 : -1]);
+    }
     gamePointer.moved = true;
   }
 }
@@ -2031,6 +2035,13 @@ function checkSecretCode(code) {
   return false;
 }
 
+// a swipe in the pause menu counts as an arrow press for the secret code
+// (swipe UP, UP, DOWN, DOWN, LEFT, RIGHT, LEFT, RIGHT)
+function secretSwipe(dx, dy) {
+  const code = abs(dx) > abs(dy) ? (dx > 0 ? 39 : 37) : (dy > 0 ? 40 : 38);
+  if (checkSecretCode(code)) { openStageSelect(); }
+}
+
 function openStageSelect() {
   stageSelectBack = { state: state, stateT: stateT };
   stageSelectRow = floor(stage / SPECIES.length) % ROUND_MAZES.length;
@@ -2769,6 +2780,7 @@ function touchEnded() {
   const dx = mouseX - touchX, dy = mouseY - touchY;
   if (max(abs(dx), abs(dy)) > 8) {
     if (!paused) { setWant(abs(dx) > abs(dy) ? [dx > 0 ? 1 : -1, 0] : [0, dy > 0 ? 1 : -1]); }
+    else { secretSwipe(dx, dy); }
   } else if (!handlePauseTap(mouseX, mouseY)) {
     pressAction();
   }

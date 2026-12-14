@@ -718,8 +718,8 @@ const MAX_LIVES = 5;                // the bonus round can't give you more than 
 // Classic Pac-Man's 100% speed: about 9.47 maze tiles per second at 60 fps.
 const MAX_TILE_SPEED = 0.1578;
 
-const SCARED_TIME = 420;            // frames poachers stay scared after a power pellet
-const SCARED_LOSS_PER_STAGE = 30;   // 0.5 seconds shorter each stage
+const SCARED_TIME = 420;            // 7 seconds at each Lion level
+const SCARED_LOSS_PER_STAGE = 30;   // 0.5 seconds shorter per animal level
 const MIN_SCARED_TIME = 180;        // ...but never goes below this
 const POACHER_RELEASE_GAP = 6;       // six frames = 0.1 seconds between released poachers
 
@@ -1075,6 +1075,7 @@ let titleTouchHandled = false;
 //   'clear'      stage cleared
 //   'bonusIntro' bonus maze intro   'bonusPlay' bonus maze   'bonusEnd' bonus results
 //   'over'       game over (loops forever until you lose all lives)
+//   'stageSelect' secret stage-select screen (enter the code in the pause menu)
 
 function inBonus() {
   return state === 'bonusIntro' || state === 'bonusPlay' || state === 'bonusEnd';
@@ -1391,6 +1392,7 @@ function pos(e) {
 
 // called when the player presses a direction
 function setWant(d) {
+  if (state === 'stageSelect') { return; }
   want = d;
   if (!animal) return;
   const moving = animal.nc !== animal.c || animal.nr !== animal.r;
@@ -1436,7 +1438,10 @@ function update() {
   if (er >= 0 && er < ROWS && pel[er][ec]) {
     if (pel[er][ec] === 'o') {
       score += POWER_PELLET_POINTS;
-      fright = max(MIN_SCARED_TIME, SCARED_TIME - SCARED_LOSS_PER_STAGE * stage);
+      // Fear duration restarts at 7 seconds for each Lion, then drops by
+      // 0.5 seconds for each following animal through the Elephant.
+      const animalLevelInStage = stage % SPECIES.length;
+      fright = max(MIN_SCARED_TIME, SCARED_TIME - SCARED_LOSS_PER_STAGE * animalLevelInStage);
       poachers.forEach(p => { p.scared = true; });
       GameAudio.roar(stage);          // the animal's own call
     } else {
@@ -1523,6 +1528,7 @@ function draw() {
 
   // full-screen states
   if (state === 'title') { drawTitle(); return; }
+  if (state === 'stageSelect') { drawStageSelect(); return; }
   if (state === 'card') {
     stateT--;
     if (stateT <= 0) { resetActors(); }
@@ -1899,6 +1905,7 @@ function canPause() {
 }
 
 function setPaused(p) {
+  secretKeys = [];                       // start the secret code over every time the menu opens / closes
   const wasPaused = paused;
   paused = p;
   pauseSel = 0;
@@ -1933,6 +1940,10 @@ function pauseItemRect(i) {
 
 // a click / tap. Returns true if it was used by the pause button or the menu.
 function handlePauseTap(x, y) {
+  if (state === 'stageSelect') {
+    stageSelectTap(x, y);
+    return true;
+  }
   if (paused) {
     for (let i = 0; i < pauseItems().length; i++) {
       const r = pauseItemRect(i);
@@ -1989,6 +2000,178 @@ function drawPauseMenu() {
   fill(TEXT_COLOR);
   textSize(12);
   text('UP / DOWN + ENTER, or click   |   P or ESC to resume', width / 2, height / 2 + 160);
+}
+
+
+//  SECRET STAGE SELECT
+//  Open the pause menu (P / ESC / the || button), then press:
+//      UP, UP, DOWN, DOWN, LEFT, RIGHT, LEFT, RIGHT
+//  and a stage-select screen opens. Pick any round + stage to jump to it.
+//  (EDIT ME: change SECRET_CODE to change the code. 38 = up, 40 = down,
+//   37 = left, 39 = right.)
+
+const SECRET_CODE = [38, 38, 40, 40, 37, 39, 37, 39];
+let secretKeys = [];                     // the last few arrow keys pressed in the pause menu
+let stageSelectBack = null;              // what the game was doing when the screen opened
+let stageSelectRow = 0, stageSelectCol = 0;   // highlighted round (row) and stage (column)
+
+// names shown for each round's maze (same order as ROUND_MAZES)
+const ROUND_NAMES = ['Pac-Man', 'Ms. Pac-Man (1)', 'Original Prototype',
+                     'Ms. Pac-Man (2)', 'Ms. Pac-Man (3)', 'Ms. Pac-Man (4)'];
+
+// feed one pressed key into the code; returns true when the whole code has just been typed
+// (it keeps the last few keys, so an extra mistaken key before the code doesn't matter)
+function checkSecretCode(code) {
+  secretKeys.push(code);
+  if (secretKeys.length > SECRET_CODE.length) { secretKeys.shift(); }
+  if (secretKeys.length === SECRET_CODE.length && secretKeys.every((k, i) => k === SECRET_CODE[i])) {
+    secretKeys = [];
+    return true;
+  }
+  return false;
+}
+
+function openStageSelect() {
+  stageSelectBack = { state: state, stateT: stateT };
+  stageSelectRow = floor(stage / SPECIES.length) % ROUND_MAZES.length;
+  stageSelectCol = stage % SPECIES.length;
+  paused = false;                        // the pause menu closes (no 3-2-1 countdown)
+  resumeCountdown = 0;
+  GameAudio.setPaused(false);
+  state = 'stageSelect';
+  GameAudio.jingle();                    // a little "secret unlocked" sound
+}
+
+// back out: return to the game, still paused
+function closeStageSelect() {
+  if (stageSelectBack) {
+    state = stageSelectBack.state;
+    stateT = stageSelectBack.stateT;
+    stageSelectBack = null;
+  }
+  setPaused(true);
+}
+
+// jump to the chosen round + stage
+function chooseStage(row, col) {
+  stage = row * SPECIES.length + col;
+  stageSelectBack = null;
+  paused = false;
+  resumeCountdown = 0;
+  secretKeys = [];
+  GameAudio.setPaused(false);
+  startStage();                          // shows that stage's title card, then it begins
+}
+
+// where each stage button sits: x, y, width, height
+function stageSelectLayout() {
+  const rowH = min(62, (height - 190) / ROUND_MAZES.length);
+  const gap = 6;
+  const cw = (width - 40 - gap * (SPECIES.length - 1)) / SPECIES.length;
+  return { top: 92, rowH: rowH, gap: gap, cw: cw, ch: rowH - 22 };
+}
+
+function stageSelectRect(row, col) {
+  const L = stageSelectLayout();
+  return [20 + col * (L.cw + L.gap), L.top + row * L.rowH + 16, L.cw, L.ch];
+}
+
+function stageSelectBackRect() {
+  return [width / 2 - 70, height - 50, 140, 34];
+}
+
+// a click / tap on the stage-select screen
+function stageSelectTap(x, y) {
+  const b = stageSelectBackRect();
+  if (x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3]) {
+    closeStageSelect();
+    return;
+  }
+  for (let r = 0; r < ROUND_MAZES.length; r++) {
+    for (let c = 0; c < SPECIES.length; c++) {
+      const q = stageSelectRect(r, c);
+      if (x >= q[0] && x <= q[0] + q[2] && y >= q[1] && y <= q[1] + q[3]) {
+        chooseStage(r, c);
+        return;
+      }
+    }
+  }
+}
+
+// keyboard on the stage-select screen
+function stageSelectKey() {
+  const rows = ROUND_MAZES.length, cols = SPECIES.length;
+  if (keyCode === LEFT_ARROW || key === 'a' || key === 'A') {
+    stageSelectCol = (stageSelectCol + cols - 1) % cols;
+  } else if (keyCode === RIGHT_ARROW || key === 'd' || key === 'D') {
+    stageSelectCol = (stageSelectCol + 1) % cols;
+  } else if (keyCode === UP_ARROW || key === 'w' || key === 'W') {
+    stageSelectRow = (stageSelectRow + rows - 1) % rows;
+  } else if (keyCode === DOWN_ARROW || key === 's' || key === 'S') {
+    stageSelectRow = (stageSelectRow + 1) % rows;
+  } else if (key === ' ' || keyCode === ENTER) {
+    chooseStage(stageSelectRow, stageSelectCol);
+  } else if (keyCode === ESCAPE || key === 'p' || key === 'P' || keyCode === BACKSPACE) {
+    closeStageSelect();
+  }
+}
+
+function drawStageSelect() {
+  background(BG_COLOR);
+  noStroke();
+  textAlign(CENTER, CENTER);
+  fill(TITLE_COLOR);
+  textSize(30);
+  text('STAGE SELECT', width / 2, 34);
+  fill(TEXT_COLOR);
+  textSize(12);
+  text('Arrows + ENTER, or click   |   ESC = back', width / 2, 62);
+
+  const L = stageSelectLayout();
+  const moved = mouseX !== pmouseX || mouseY !== pmouseY;
+  const curRow = floor(stage / SPECIES.length) % ROUND_MAZES.length;
+  const curCol = stage % SPECIES.length;
+  for (let r = 0; r < ROUND_MAZES.length; r++) {
+    fill(TITLE_COLOR);
+    textAlign(LEFT, CENTER);
+    textSize(12);
+    text('ROUND ' + (r + 1) + '  -  ' + ROUND_NAMES[r], 20, L.top + r * L.rowH + 6);
+    for (let c = 0; c < SPECIES.length; c++) {
+      const q = stageSelectRect(r, c);
+      if (moved && mouseX >= q[0] && mouseX <= q[0] + q[2] && mouseY >= q[1] && mouseY <= q[1] + q[3]) {
+        stageSelectRow = r;              // hovering with the mouse highlights a button
+        stageSelectCol = c;
+      }
+      const on = r === stageSelectRow && c === stageSelectCol;
+      const here = r === curRow && c === curCol;      // the stage you were just playing
+      if (here && !on) {
+        stroke(TITLE_COLOR);
+        strokeWeight(2);
+      } else {
+        noStroke();
+      }
+      fill(on ? TITLE_COLOR : '#3a2f1c');
+      rect(q[0], q[1], q[2], q[3], 8);
+      noStroke();
+      textAlign(CENTER, CENTER);
+      fill(on ? BG_COLOR : TEXT_COLOR);
+      textSize(16);
+      text('' + (c + 1), q[0] + q[2] / 2, q[1] + q[3] * 0.36);
+      textSize(10);
+      text(SPECIES[c].name, q[0] + q[2] / 2, q[1] + q[3] * 0.72);
+    }
+  }
+
+  // back button
+  const b = stageSelectBackRect();
+  const overBack = mouseX >= b[0] && mouseX <= b[0] + b[2] && mouseY >= b[1] && mouseY <= b[1] + b[3];
+  noStroke();
+  fill(overBack ? TITLE_COLOR : '#3a2f1c');
+  rect(b[0], b[1], b[2], b[3], 8);
+  fill(overBack ? BG_COLOR : TEXT_COLOR);
+  textAlign(CENTER, CENTER);
+  textSize(15);
+  text('BACK', b[0] + b[2] / 2, b[1] + b[3] / 2);
 }
 
 
@@ -2525,6 +2708,11 @@ function keyPressed() {
     GameAudio.toggleMute();
     return false;
   }
+  // the secret stage-select screen takes over the keyboard while it's open
+  if (state === 'stageSelect') {
+    stageSelectKey();
+    return false;
+  }
   // P or ESC: open / close the pause menu
   if (key === 'p' || key === 'P' || keyCode === ESCAPE) {
     if (paused) { setPaused(false); } else if (canPause()) { setPaused(true); }
@@ -2532,6 +2720,10 @@ function keyPressed() {
   }
   // while paused: UP / DOWN moves, ENTER / SPACE picks
   if (paused) {
+    if (checkSecretCode(keyCode)) {      // UP UP DOWN DOWN LEFT RIGHT LEFT RIGHT
+      openStageSelect();
+      return false;
+    }
     const n = pauseItems().length;
     if (keyCode === UP_ARROW || key === 'w' || key === 'W') {
       pauseSel = (pauseSel + n - 1) % n;

@@ -1124,6 +1124,7 @@ function setup() {
   }
   textFont('monospace');
   toTitle();
+  if (onlineLeaderboardConfigured()) { refreshOnlineLeaderboard().catch(() => {}); }
 }
 
 // Scale the whole game to the largest size that fits the laptop window.
@@ -1205,6 +1206,8 @@ function newGame() {
   stage = 0;
   savedAnimalsDancePlayed = false;
   usedStageSelect = false;
+  runQualifies = false;
+  leaderboardCheckingRun = false;
   startStage();
 }
 
@@ -1783,7 +1786,9 @@ function drawGameOver() {
   if (frameCount % 60 < 40) {
     fill(runQualifies ? TITLE_COLOR : TEXT_COLOR);
     textSize(15);
-    text(runQualifies ? 'NEW HIGH SCORE! Press SPACE or tap' : 'Press SPACE or tap to continue', width / 2, height / 2 + 90);
+    const prompt = leaderboardCheckingRun ? 'CHECKING SHARED LEADERBOARD…' :
+      (runQualifies ? 'NEW HIGH SCORE! Press SPACE or tap' : 'Press SPACE or tap to continue');
+    text(prompt, width / 2, height / 2 + 90);
   }
   const lbBtn = gameOverLeaderboardRect();
   fill('#3a2f1c');
@@ -2043,9 +2048,23 @@ const LEADERBOARD_SIZE = 5;
 const MAX_NAME_LENGTH = 8;
 const KEYPAD_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
+// Optional shared leaderboard. Create the table with leaderboard-setup.sql,
+// then add your Supabase Project URL and publishable key here. Keep this key
+// limited by the table's Row Level Security policies; never use a secret key.
+const ONLINE_LEADERBOARD = {
+  projectUrl: 'https://zsnicfkvlnukgsaolayy.supabase.co',
+  publishableKey: 'sb_publishable_pt-JPc3--VtGMqoLCtdDAA_gkiwMoef',
+  table: 'game_scores'
+};
+
 let leaderboard = loadLeaderboard();     // [{ name, score, stage }, ...] best first
 let usedStageSelect = false;             // true if this run skipped ahead with the secret code
 let runQualifies = false;                // did the finished run make the top 5?
+let leaderboardCheckingRun = false;
+let leaderboardSubmitting = false;
+let leaderboardRefreshInFlight = null;
+let leaderboardStatus = 'LOCAL SCORES ON THIS DEVICE';
+let nameSubmitError = '';
 let nameBuffer = '';                     // the name being typed
 let leaderboardNew = -1;                 // which row is the player's new entry (highlighted)
 
@@ -2066,6 +2085,62 @@ function loadLeaderboard() {
 
 function saveLeaderboard() {
   try { window.localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(leaderboard)); } catch (e) { /* ignore */ }
+}
+
+function onlineLeaderboardConfigured() {
+  return !!(ONLINE_LEADERBOARD.projectUrl && ONLINE_LEADERBOARD.publishableKey);
+}
+
+function onlineLeaderboardHeaders(extra) {
+  return Object.assign({
+    apikey: ONLINE_LEADERBOARD.publishableKey,
+    Authorization: 'Bearer ' + ONLINE_LEADERBOARD.publishableKey
+  }, extra || {});
+}
+
+async function refreshOnlineLeaderboard() {
+  if (!onlineLeaderboardConfigured()) {
+    leaderboardStatus = 'LOCAL SCORES ON THIS DEVICE';
+    return leaderboard;
+  }
+  if (leaderboardRefreshInFlight) { return leaderboardRefreshInFlight; }
+
+  leaderboardStatus = 'LOADING SHARED SCORES…';
+  const base = ONLINE_LEADERBOARD.projectUrl.replace(/\/+$/, '');
+  const url = base + '/rest/v1/' + encodeURIComponent(ONLINE_LEADERBOARD.table) +
+    '?select=name,score,stage,created_at&order=score.desc,created_at.asc&limit=' + LEADERBOARD_SIZE;
+  leaderboardRefreshInFlight = fetch(url, { headers: onlineLeaderboardHeaders() })
+    .then(response => {
+      if (!response.ok) { throw new Error('Leaderboard request failed (' + response.status + ')'); }
+      return response.json();
+    })
+    .then(rows => {
+      leaderboard = rows
+        .filter(row => row && Number.isFinite(Number(row.score)) && Number.isFinite(Number(row.stage)))
+        .map(row => ({ name: String(row.name || 'ANON').slice(0, MAX_NAME_LENGTH), score: Number(row.score), stage: Number(row.stage) }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, LEADERBOARD_SIZE);
+      saveLeaderboard();
+      leaderboardStatus = 'SHARED ONLINE SCORES';
+      return leaderboard;
+    })
+    .catch(error => {
+      leaderboardStatus = 'OFFLINE — SHOWING SAVED SCORES';
+      throw error;
+    })
+    .finally(() => { leaderboardRefreshInFlight = null; });
+  return leaderboardRefreshInFlight;
+}
+
+async function submitOnlineScore(entry) {
+  const base = ONLINE_LEADERBOARD.projectUrl.replace(/\/+$/, '');
+  const url = base + '/rest/v1/' + encodeURIComponent(ONLINE_LEADERBOARD.table);
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: onlineLeaderboardHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
+    body: JSON.stringify(entry)
+  });
+  if (!response.ok) { throw new Error('Score upload failed (' + response.status + ')'); }
 }
 
 // would this score earn a place?
@@ -2091,19 +2166,59 @@ function stageLabel(st) {
 // the game just ended (all lives lost)
 function endRun() {
   state = 'over';
-  runQualifies = !usedStageSelect && scoreQualifies(score);
+  runQualifies = false;
+  leaderboardCheckingRun = false;
+  if (usedStageSelect) { return; }
+  if (!onlineLeaderboardConfigured()) {
+    runQualifies = scoreQualifies(score);
+    return;
+  }
+  const finishedScore = score, finishedStage = stage;
+  leaderboardCheckingRun = true;
+  refreshOnlineLeaderboard()
+    .then(() => {
+      if (score === finishedScore && stage === finishedStage) { runQualifies = scoreQualifies(finishedScore); }
+    })
+    .catch(() => { runQualifies = scoreQualifies(finishedScore); })
+    .finally(() => { leaderboardCheckingRun = false; });
 }
 
 function startNameEntry() {
   nameBuffer = '';
+  nameSubmitError = '';
   state = 'enterName';
   GameAudio.jingle();
 }
 
 function submitName() {
+  if (leaderboardSubmitting) { return; }
   const name = (nameBuffer.trim() || 'ANON').slice(0, MAX_NAME_LENGTH);
-  const at = rankFor(score);
-  leaderboard.splice(at, 0, { name: name, score: score, stage: stage });
+  const entry = { name: name, score: score, stage: stage };
+  if (onlineLeaderboardConfigured()) {
+    leaderboardSubmitting = true;
+    nameSubmitError = '';
+    submitOnlineScore(entry).then(() => {
+      leaderboardSubmitting = false;
+      const at = rankFor(entry.score);
+      leaderboard.push(entry);
+      leaderboard.sort((a, b) => b.score - a.score);
+      leaderboard = leaderboard.slice(0, LEADERBOARD_SIZE);
+      saveLeaderboard();
+      runQualifies = false;
+      openLeaderboard(at < LEADERBOARD_SIZE ? at : -1);
+      refreshOnlineLeaderboard().then(() => {
+        const onlineRank = leaderboard.findIndex(e => e.name === entry.name && e.score === entry.score && e.stage === entry.stage);
+        if (state === 'leaderboard') { leaderboardNew = onlineRank; }
+      }).catch(() => {});
+    }).catch(error => {
+      leaderboardSubmitting = false;
+      nameSubmitError = 'ONLINE SAVE FAILED — CHECK CONNECTION, THEN TRY AGAIN';
+      console.error(error);
+    });
+    return;
+  }
+  const at = rankFor(entry.score);
+  leaderboard.splice(at, 0, entry);
   leaderboard = leaderboard.slice(0, LEADERBOARD_SIZE);
   saveLeaderboard();
   runQualifies = false;
@@ -2128,6 +2243,7 @@ function viewLeaderboard() {
     GameAudio.setPaused(false);
   }
   openLeaderboard(-1);
+  if (onlineLeaderboardConfigured()) { refreshOnlineLeaderboard().catch(() => {}); }
 }
 
 function closeLeaderboard() {
@@ -2232,7 +2348,12 @@ function drawNameEntry() {
   }
   fill(TEXT_COLOR);
   textSize(12);
-  text('Type or tap letters   |   ENTER or OK to save', width / 2, 250 + 4 * 56 + 22);
+  if (leaderboardSubmitting) { text('UPLOADING SCORE…', width / 2, 250 + 4 * 56 + 22); }
+  else if (nameSubmitError) {
+    fill('#ff8b72');
+    textSize(10);
+    text(nameSubmitError, width / 2, 250 + 4 * 56 + 22);
+  } else { text('Type or tap letters   |   ENTER or OK to save', width / 2, 250 + 4 * 56 + 22); }
 }
 
 function drawLeaderboard() {
@@ -2244,7 +2365,7 @@ function drawLeaderboard() {
   text('ALL-TIME LEADERBOARD', width / 2, 40);
   fill(TEXT_COLOR);
   textSize(12);
-  text('Ranked by score', width / 2, 68);
+  text(leaderboardStatus, width / 2, 68);
 
   const rowH = min(72, (height - 190) / LEADERBOARD_SIZE);
   for (let i = 0; i < LEADERBOARD_SIZE; i++) {
@@ -2986,6 +3107,7 @@ function pressAction() {
   } else if (state === 'savedDance') {
     startStage();
   } else if (state === 'over') {
+    if (leaderboardCheckingRun) { return; }
     if (runQualifies) { startNameEntry(); } else { toTitle(); }
   } else if (state === 'leaderboard') {
     closeLeaderboard();

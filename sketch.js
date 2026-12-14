@@ -1076,6 +1076,7 @@ let titleTouchHandled = false;
 //   'bonusIntro' bonus maze intro   'bonusPlay' bonus maze   'bonusEnd' bonus results
 //   'over'       game over (loops forever until you lose all lives)
 //   'stageSelect' secret stage-select screen (enter the code in the pause menu)
+//   'enterName'  top-5 score: type your name     'leaderboard'  the all-time top 5
 
 function inBonus() {
   return state === 'bonusIntro' || state === 'bonusPlay' || state === 'bonusEnd';
@@ -1162,8 +1163,12 @@ function gamePointerMove(event) {
   if (!gamePointer || event.pointerId !== gamePointer.id) return;
   event.preventDefault();
   const dx = event.clientX - gamePointer.x, dy = event.clientY - gamePointer.y;
-  if (!gamePointer.title && !gamePointer.moved && Math.max(Math.abs(dx), Math.abs(dy)) >= 10 && !paused) {
-    setWant(Math.abs(dx) > Math.abs(dy) ? [dx > 0 ? 1 : -1, 0] : [0, dy > 0 ? 1 : -1]);
+  if (!gamePointer.title && !gamePointer.moved && Math.max(Math.abs(dx), Math.abs(dy)) >= 10) {
+    if (paused) {
+      secretSwipe(dx, dy);               // swipes in the pause menu feed the secret code
+    } else {
+      setWant(Math.abs(dx) > Math.abs(dy) ? [dx > 0 ? 1 : -1, 0] : [0, dy > 0 ? 1 : -1]);
+    }
     gamePointer.moved = true;
   }
 }
@@ -1199,6 +1204,7 @@ function newGame() {
   lives = START_LIVES;
   stage = 0;
   savedAnimalsDancePlayed = false;
+  usedStageSelect = false;
   startStage();
 }
 
@@ -1529,6 +1535,8 @@ function draw() {
   // full-screen states
   if (state === 'title') { drawTitle(); return; }
   if (state === 'stageSelect') { drawStageSelect(); return; }
+  if (state === 'enterName') { drawNameEntry(); return; }
+  if (state === 'leaderboard') { drawLeaderboard(); return; }
   if (state === 'card') {
     stateT--;
     if (stateT <= 0) { resetActors(); }
@@ -1579,7 +1587,7 @@ function draw() {
   } else if (state === 'dead') {
     stateT--;
     if (stateT <= 0) {
-      if (lives > 0) { resetActors(); } else { state = 'over'; }
+      if (lives > 0) { resetActors(); } else { endRun(); }
     }
   } else if (state === 'bonusPlay') {
     updateBonus();
@@ -1769,11 +1777,20 @@ function drawGameOver() {
     textSize(12);
     text('+ ' + (saved - shown) + ' more', width / 2, height / 2 + 40);
   }
+  fill(TITLE_COLOR);
+  textSize(16);
+  text('SCORE ' + score, width / 2, height / 2 + 62);
   if (frameCount % 60 < 40) {
-    fill(TEXT_COLOR);
+    fill(runQualifies ? TITLE_COLOR : TEXT_COLOR);
     textSize(15);
-    text('Press SPACE or tap to restart', width / 2, height / 2 + 80);
+    text(runQualifies ? 'NEW HIGH SCORE! Press SPACE or tap' : 'Press SPACE or tap to continue', width / 2, height / 2 + 90);
   }
+  const lbBtn = gameOverLeaderboardRect();
+  fill('#3a2f1c');
+  rect(lbBtn[0], lbBtn[1], lbBtn[2], lbBtn[3], 8);
+  fill(TITLE_COLOR);
+  textSize(15);
+  text('LEADERBOARD  (L)', lbBtn[0] + lbBtn[2] / 2, lbBtn[1] + lbBtn[3] / 2);
 }
 
 function drawSavedAnimalsDance() {
@@ -1916,7 +1933,7 @@ function setPaused(p) {
 
 // the menu items (EDIT ME: change the words, or add items + a matching case in pauseChoose)
 function pauseItems() {
-  return ['Resume', 'Restart game', GameAudio.isMuted() ? 'Sound: OFF' : 'Sound: ON', 'Quit to title'];
+  return ['Resume', 'Restart game', 'Leaderboard', GameAudio.isMuted() ? 'Sound: OFF' : 'Sound: ON', 'Quit to title'];
 }
 
 function pauseChoose(i) {
@@ -1926,8 +1943,10 @@ function pauseChoose(i) {
     setPaused(false);
     newGame();
   } else if (i === 2) {
-    GameAudio.toggleMute();
+    viewLeaderboard();
   } else if (i === 3) {
+    GameAudio.toggleMute();
+  } else if (i === 4) {
     setPaused(false);
     toTitle();
   }
@@ -1935,11 +1954,19 @@ function pauseChoose(i) {
 
 // where each menu button sits: x, y, width, height
 function pauseItemRect(i) {
-  return [width / 2 - 130, height / 2 - 80 + i * 54, 260, 42];
+  return [width / 2 - 130, height / 2 - 90 + i * 50, 260, 42];
 }
 
 // a click / tap. Returns true if it was used by the pause button or the menu.
 function handlePauseTap(x, y) {
+  if (state === 'over' && gameOverLeaderboardHit(x, y)) {
+    viewLeaderboard();
+    return true;
+  }
+  if (state === 'enterName') {
+    nameEntryTap(x, y);
+    return true;
+  }
   if (state === 'stageSelect') {
     stageSelectTap(x, y);
     return true;
@@ -1999,7 +2026,260 @@ function drawPauseMenu() {
   }
   fill(TEXT_COLOR);
   textSize(12);
-  text('UP / DOWN + ENTER, or click   |   P or ESC to resume', width / 2, height / 2 + 160);
+  text('UP / DOWN + ENTER, or click   |   P or ESC to resume', width / 2, height / 2 + 176);
+}
+
+
+//  ALL-TIME LEADERBOARD
+//  The top 5 scores are saved in the browser (localStorage), so they're still
+//  there after you close the game. If your score makes the top 5 when the game
+//  ends, you type your name. Ranking is by SCORE; each entry also shows the
+//  round + stage + animal the player reached.
+//  Runs that used the secret stage select don't count.
+//  (EDIT ME: LEADERBOARD_SIZE = how many places, MAX_NAME_LENGTH = name length.)
+
+const LEADERBOARD_KEY = 'endangeredAnimalsVsPoachers.leaderboard.v1';
+const LEADERBOARD_SIZE = 5;
+const MAX_NAME_LENGTH = 8;
+const KEYPAD_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+let leaderboard = loadLeaderboard();     // [{ name, score, stage }, ...] best first
+let usedStageSelect = false;             // true if this run skipped ahead with the secret code
+let runQualifies = false;                // did the finished run make the top 5?
+let nameBuffer = '';                     // the name being typed
+let leaderboardNew = -1;                 // which row is the player's new entry (highlighted)
+
+function loadLeaderboard() {
+  try {
+    const raw = window.localStorage.getItem(LEADERBOARD_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(list)) { return []; }
+    return list
+      .filter(e => e && typeof e.score === 'number' && typeof e.stage === 'number')
+      .map(e => ({ name: String(e.name || 'ANON').slice(0, MAX_NAME_LENGTH), score: e.score, stage: e.stage }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, LEADERBOARD_SIZE);
+  } catch (e) {
+    return [];                           // storage blocked: the board just won't be remembered
+  }
+}
+
+function saveLeaderboard() {
+  try { window.localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(leaderboard)); } catch (e) { /* ignore */ }
+}
+
+// would this score earn a place?
+function scoreQualifies(sc) {
+  if (sc <= 0) { return false; }
+  return leaderboard.length < LEADERBOARD_SIZE || sc > leaderboard[leaderboard.length - 1].score;
+}
+
+// where this score would land (0 = first place)
+function rankFor(sc) {
+  let i = 0;
+  while (i < leaderboard.length && leaderboard[i].score >= sc) { i++; }
+  return i;
+}
+
+// text like "ROUND 3  STAGE 2: Rhino" for a stage number
+function stageLabel(st) {
+  const round = floor(st / SPECIES.length) + 1;
+  const inRound = st % SPECIES.length + 1;
+  return 'ROUND ' + round + '  STAGE ' + inRound + ': ' + SPECIES[st % SPECIES.length].name;
+}
+
+// the game just ended (all lives lost)
+function endRun() {
+  state = 'over';
+  runQualifies = !usedStageSelect && scoreQualifies(score);
+}
+
+function startNameEntry() {
+  nameBuffer = '';
+  state = 'enterName';
+  GameAudio.jingle();
+}
+
+function submitName() {
+  const name = (nameBuffer.trim() || 'ANON').slice(0, MAX_NAME_LENGTH);
+  const at = rankFor(score);
+  leaderboard.splice(at, 0, { name: name, score: score, stage: stage });
+  leaderboard = leaderboard.slice(0, LEADERBOARD_SIZE);
+  saveLeaderboard();
+  runQualifies = false;
+  openLeaderboard(at);
+}
+
+function openLeaderboard(highlight) {
+  if (highlight >= 0) { leaderboardBack = null; }   // just saved a score: closing goes to the title
+  leaderboardNew = highlight;
+  state = 'leaderboard';
+}
+
+// ---- viewing the board from the pause menu or the game over screen ----
+// (when you close it you go back to exactly where you were)
+let leaderboardBack = null;
+
+function viewLeaderboard() {
+  leaderboardBack = { state: state, stateT: stateT, wasPaused: paused };
+  if (paused) {                          // opened from the pause menu: close it while the board shows
+    paused = false;
+    resumeCountdown = 0;
+    GameAudio.setPaused(false);
+  }
+  openLeaderboard(-1);
+}
+
+function closeLeaderboard() {
+  if (leaderboardBack) {
+    const back = leaderboardBack;
+    leaderboardBack = null;
+    state = back.state;
+    stateT = back.stateT;
+    if (back.wasPaused) { setPaused(true); }     // back to the pause menu
+  } else {
+    toTitle();                           // after saving your name: on to the title screen
+  }
+}
+
+// the button under the game over panel
+function gameOverLeaderboardRect() { return [width / 2 - 100, height / 2 + 124, 200, 34]; }
+function gameOverLeaderboardHit(x, y) {
+  const r = gameOverLeaderboardRect();
+  return x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
+}
+
+// ---- name entry: type on a keyboard, or tap the on-screen letters ----
+function keypadRect(i) {
+  const cols = 7, gap = 6;
+  const cw = (width - 40 - gap * (cols - 1)) / cols;
+  const col = i % cols, row = floor(i / cols);
+  return [20 + col * (cw + gap), 250 + row * 56, cw, 50];
+}
+
+function keypadLabel(i) {
+  if (i < 26) { return KEYPAD_LETTERS[i]; }
+  return i === 26 ? 'DEL' : 'OK';
+}
+
+function addNameChar(ch) {
+  if (nameBuffer.length < MAX_NAME_LENGTH) { nameBuffer += ch; }
+}
+
+function nameEntryTap(x, y) {
+  for (let i = 0; i < 28; i++) {
+    const r = keypadRect(i);
+    if (x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]) {
+      if (i < 26) { addNameChar(KEYPAD_LETTERS[i]); }
+      else if (i === 26) { nameBuffer = nameBuffer.slice(0, -1); }
+      else { submitName(); }
+      return;
+    }
+  }
+}
+
+function nameEntryKey() {
+  if (keyCode === ENTER) {
+    submitName();
+  } else if (keyCode === BACKSPACE || keyCode === DELETE) {
+    nameBuffer = nameBuffer.slice(0, -1);
+  } else if (key.length === 1 && /[a-zA-Z0-9 ]/.test(key)) {
+    if (key !== ' ' || nameBuffer.length > 0) { addNameChar(key.toUpperCase()); }
+  }
+}
+
+function drawNameEntry() {
+  background(BG_COLOR);
+  noStroke();
+  textAlign(CENTER, CENTER);
+  fill(TITLE_COLOR);
+  textSize(30);
+  text('NEW HIGH SCORE!', width / 2, 44);
+  fill(TEXT_COLOR);
+  textSize(16);
+  text('RANK #' + (rankFor(score) + 1) + '   SCORE ' + score, width / 2, 84);
+  textSize(13);
+  text(stageLabel(stage), width / 2, 108);
+  textSize(14);
+  text('Enter your name', width / 2, 146);
+
+  // the name boxes
+  const bw = min(40, (width - 40) / MAX_NAME_LENGTH - 4);
+  const total = MAX_NAME_LENGTH * (bw + 4) - 4;
+  for (let i = 0; i < MAX_NAME_LENGTH; i++) {
+    const x = width / 2 - total / 2 + i * (bw + 4);
+    fill(i === nameBuffer.length ? '#5a4824' : '#3a2f1c');
+    rect(x, 168, bw, 50, 6);
+    if (i < nameBuffer.length) {
+      fill(TITLE_COLOR);
+      textSize(26);
+      text(nameBuffer[i], x + bw / 2, 194);
+    } else if (i === nameBuffer.length && frameCount % 60 < 35) {
+      fill(TITLE_COLOR);
+      rect(x + 6, 210, bw - 12, 3);
+    }
+  }
+
+  // on-screen keypad (A-Z, DEL, OK)
+  for (let i = 0; i < 28; i++) {
+    const r = keypadRect(i);
+    const isOk = i === 27;
+    fill(isOk ? TITLE_COLOR : '#3a2f1c');
+    rect(r[0], r[1], r[2], r[3], 8);
+    fill(isOk ? BG_COLOR : TEXT_COLOR);
+    textSize(i < 26 ? 20 : 15);
+    text(keypadLabel(i), r[0] + r[2] / 2, r[1] + r[3] / 2);
+  }
+  fill(TEXT_COLOR);
+  textSize(12);
+  text('Type or tap letters   |   ENTER or OK to save', width / 2, 250 + 4 * 56 + 22);
+}
+
+function drawLeaderboard() {
+  background(BG_COLOR);
+  noStroke();
+  textAlign(CENTER, CENTER);
+  fill(TITLE_COLOR);
+  textSize(26);
+  text('ALL-TIME LEADERBOARD', width / 2, 40);
+  fill(TEXT_COLOR);
+  textSize(12);
+  text('Ranked by score', width / 2, 68);
+
+  const rowH = min(72, (height - 190) / LEADERBOARD_SIZE);
+  for (let i = 0; i < LEADERBOARD_SIZE; i++) {
+    const y = 92 + i * rowH;
+    const e = leaderboard[i];
+    const isNew = i === leaderboardNew;
+    fill(isNew ? '#5a4824' : '#2a2214');
+    rect(20, y, width - 40, rowH - 8, 8);
+    textAlign(LEFT, CENTER);
+    fill(i === 0 ? TITLE_COLOR : TEXT_COLOR);
+    textSize(22);
+    text('#' + (i + 1), 32, y + (rowH - 8) * 0.34);
+    if (e) {
+      fill(isNew ? TITLE_COLOR : '#ffffff');
+      textSize(22);
+      text(e.name, 92, y + (rowH - 8) * 0.34);
+      textAlign(RIGHT, CENTER);
+      fill(TITLE_COLOR);
+      text('' + e.score, width - 34, y + (rowH - 8) * 0.34);
+      textAlign(LEFT, CENTER);
+      fill(TEXT_COLOR);
+      textSize(12);
+      text(stageLabel(e.stage), 92, y + (rowH - 8) * 0.74);
+    } else {
+      fill('#6f6450');
+      textSize(22);
+      text('---', 92, y + (rowH - 8) * 0.5);
+    }
+  }
+  textAlign(CENTER, CENTER);
+  if (frameCount % 60 < 40) {
+    fill(TITLE_COLOR);
+    textSize(16);
+    text('PRESS ANY KEY OR TAP', width / 2, height - 40);
+  }
 }
 
 
@@ -2031,6 +2311,13 @@ function checkSecretCode(code) {
   return false;
 }
 
+// a swipe in the pause menu counts as an arrow press for the secret code
+// (swipe UP, UP, DOWN, DOWN, LEFT, RIGHT, LEFT, RIGHT)
+function secretSwipe(dx, dy) {
+  const code = abs(dx) > abs(dy) ? (dx > 0 ? 39 : 37) : (dy > 0 ? 40 : 38);
+  if (checkSecretCode(code)) { openStageSelect(); }
+}
+
 function openStageSelect() {
   stageSelectBack = { state: state, stateT: stateT };
   stageSelectRow = floor(stage / SPECIES.length) % ROUND_MAZES.length;
@@ -2054,6 +2341,7 @@ function closeStageSelect() {
 
 // jump to the chosen round + stage
 function chooseStage(row, col) {
+  usedStageSelect = true;                // runs that skip ahead don't count for the leaderboard
   stage = row * SPECIES.length + col;
   stageSelectBack = null;
   paused = false;
@@ -2698,14 +2986,28 @@ function pressAction() {
   } else if (state === 'savedDance') {
     startStage();
   } else if (state === 'over') {
-    toTitle();
+    if (runQualifies) { startNameEntry(); } else { toTitle(); }
+  } else if (state === 'leaderboard') {
+    closeLeaderboard();
   }
 }
 
 function keyPressed() {
   GameAudio.unlock();                 // browsers only allow sound after a key press / tap
+  if (state === 'enterName') {        // typing your name: letters must not trigger M (mute) or P (pause)
+    nameEntryKey();
+    return false;
+  }
+  if (state === 'over' && (key === 'l' || key === 'L')) {   // game over: view the leaderboard
+    viewLeaderboard();
+    return false;
+  }
   if (key === 'm' || key === 'M') {
     GameAudio.toggleMute();
+    return false;
+  }
+  if (state === 'leaderboard') {       // any key leaves the leaderboard
+    closeLeaderboard();
     return false;
   }
   // the secret stage-select screen takes over the keyboard while it's open
@@ -2769,6 +3071,7 @@ function touchEnded() {
   const dx = mouseX - touchX, dy = mouseY - touchY;
   if (max(abs(dx), abs(dy)) > 8) {
     if (!paused) { setWant(abs(dx) > abs(dy) ? [dx > 0 ? 1 : -1, 0] : [0, dy > 0 ? 1 : -1]); }
+    else { secretSwipe(dx, dy); }
   } else if (!handlePauseTap(mouseX, mouseY)) {
     pressAction();
   }
@@ -2778,7 +3081,10 @@ function touchEnded() {
 // desktop: click the pause button / pause menu items with the mouse
 function mouseClicked() {
   GameAudio.unlock();
-  if (!handlePauseTap(mouseX, mouseY) && (state === 'title' || state === 'bonusIntro' || state === 'savedDance')) { pressAction(); }
+  if (!handlePauseTap(mouseX, mouseY) &&
+      (state === 'title' || state === 'bonusIntro' || state === 'savedDance' || state === 'over' || state === 'leaderboard')) {
+    pressAction();
+  }
 } 
 
 

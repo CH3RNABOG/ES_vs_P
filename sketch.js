@@ -746,6 +746,7 @@ const SAVED_DANCE_FRAMES = 540;      // one-time saved-animals dance scene
 // Use [] for no bonus rounds.
 const BONUS_AFTER_STAGES = [1, 3];
 const BONUS_SECONDS = 40;           // first Pac-Man map's reference bonus timer
+const SECOND_BONUS_EXTRA_SECONDS = 5; // extra time for the Hawksbill bonus
 const BONUS_PLAYER_SPEED = 0.16;    // bonus animal speed in tiles per frame
 const BONUS_BUG_POINTS = 20;        // points per small bonus food item
 const BONUS_BIG_BUG_POINTS = 100;   // points per big glowing bug (the 4 corner ones)
@@ -863,17 +864,17 @@ const MAZE = [
 
 // Ms. Pac-Man maze layouts transcribed from the six-board reference.
 function prepareMsPacMaze(rows) {
-  const map = rows.map(row => row.split(''));
+  const grid = rows.map(row => row.split(''));
   // Reuse the original Pac-Man poacher house dimensions on every maze.
-  for (let x = 10; x <= 17; x++) { map[11][x] = ' '; map[12][x] = '#'; map[16][x] = '#'; }
-  map[12][13] = '-';
-  map[12][14] = '-';
+  for (let x = 10; x <= 17; x++) { grid[11][x] = ' '; grid[12][x] = '#'; grid[16][x] = '#'; }
+  grid[12][13] = '-';
+  grid[12][14] = '-';
   for (let y = 13; y <= 15; y++) {
-    map[y][10] = '#'; map[y][17] = '#';
-    for (let x = 11; x <= 16; x++) { map[y][x] = ' '; }
+    grid[y][10] = '#'; grid[y][17] = '#';
+    for (let x = 11; x <= 16; x++) { grid[y][x] = ' '; }
   }
-  [[1, 1], [1, 26], [29, 1], [29, 26]].forEach(([y, x]) => { map[y][x] = 'o'; });
-  return map.map(row => row.join(''));
+  [[1, 1], [1, 26], [29, 1], [29, 26]].forEach(([y, x]) => { grid[y][x] = 'o'; });
+  return grid.map(row => row.join(''));
 }
 
 const MS_PACMAN_MAZES = [
@@ -1661,7 +1662,7 @@ function drawTitle() {
   textSize(15);
   text('Eat every pellet. Orange pellets scare the poachers.', width / 2, 510);
   textSize(13);
-  text('Swipe or arrows to move   |   P = pause', width / 2, 535);
+  text('Swipe or arrows to move   |   P = pause   |   L = leaderboard', width / 2, 535);
   textSize(12);
   text('Bonus stages: beat the clock for an extra life!', width / 2, 557);
   if (frameCount % 60 < 40) {
@@ -1882,9 +1883,35 @@ function drawHUD() {
   if (canPause()) {                         // little pause button
     fill(128, 60);
     rect(PAUSE_BTN[0], PAUSE_BTN[1], PAUSE_BTN[2], PAUSE_BTN[3], 6);
-    fill(tc);
+    fill('#8a7655');
     rect(PAUSE_BTN[0] + 8, PAUSE_BTN[1] + 7, 4, 12, 1);
     rect(PAUSE_BTN[0] + 15, PAUSE_BTN[1] + 7, 4, 12, 1);
+    fill(128, 60);
+    rect(LEADERBOARD_BTN[0], LEADERBOARD_BTN[1], LEADERBOARD_BTN[2], LEADERBOARD_BTN[3], 6);
+    textAlign(CENTER, CENTER);
+    const medalX = LEADERBOARD_BTN[0] + LEADERBOARD_BTN[2] / 2;
+    const medalY = LEADERBOARD_BTN[1] + LEADERBOARD_BTN[3] / 2 + 2;
+    noFill();
+    stroke('#8a7655');
+    strokeWeight(2);
+    strokeCap(ROUND);
+    strokeJoin(ROUND);
+    // Two short ribbons meet behind a double-ring medal, matching the reference.
+    beginShape();
+    vertex(medalX - 2, medalY - 4);
+    vertex(medalX - 8, medalY - 10);
+    vertex(medalX - 3, medalY - 10);
+    vertex(medalX + 1, medalY - 4);
+    endShape();
+    beginShape();
+    vertex(medalX + 2, medalY - 4);
+    vertex(medalX + 8, medalY - 10);
+    vertex(medalX + 3, medalY - 10);
+    vertex(medalX - 1, medalY - 4);
+    endShape();
+    circle(medalX, medalY + 1, 13);
+    circle(medalX, medalY + 1, 8);
+    noStroke();
   }
   textAlign(CENTER, CENTER);
   textSize(13);
@@ -1919,7 +1946,8 @@ function banner(a, b) {
 //  PAUSE MENU  (EDIT ME)
 //  Pause: press P or ESC (or tap the || button next to the score).
 
-const PAUSE_BTN = [140, 5, 26, 26];      // the pause button in the score bar: x, y, width, height
+const PAUSE_BTN = [120, 5, 26, 26];      // the pause button in the score bar: x, y, width, height
+const LEADERBOARD_BTN = [152, 5, 26, 26]; // leaderboard shortcut beside pause, also usable by touch
 
 // the pause menu can be opened in these screens (not on the title, stage cards or game over)
 function canPause() {
@@ -1985,6 +2013,12 @@ function handlePauseTap(x, y) {
       }
     }
     return true;                         // taps anywhere else do nothing while paused
+  }
+  if (canPause() && x >= LEADERBOARD_BTN[0] && x <= LEADERBOARD_BTN[0] + LEADERBOARD_BTN[2] &&
+      y >= LEADERBOARD_BTN[1] && y <= LEADERBOARD_BTN[1] + LEADERBOARD_BTN[3]) {
+    setPaused(true);
+    viewLeaderboard();
+    return true;
   }
   if (canPause() && x >= PAUSE_BTN[0] && x <= PAUSE_BTN[0] + PAUSE_BTN[2] &&
       y >= PAUSE_BTN[1] && y <= PAUSE_BTN[1] + PAUSE_BTN[3]) {
@@ -2472,17 +2506,36 @@ function chooseStage(row, col) {
   startStage();                          // shows that stage's title card, then it begins
 }
 
+// Bonus choices use each maze with its corresponding bonus animal.
+function chooseBonusRound(bonusIndex, mapIndex) {
+  usedStageSelect = true;                // bonus-stage jumps also cannot submit leaderboard scores
+  stage = mapIndex * SPECIES.length + (bonusIndex === 0 ? 1 : 3);
+  stageSelectBack = null;
+  paused = false;
+  resumeCountdown = 0;
+  secretKeys = [];
+  GameAudio.setPaused(false);
+  startBonus();                          // keep the usual bonus intro card
+}
+
+function stageSelectColumnCount(row) {
+  return row < ROUND_MAZES.length ? SPECIES.length : ROUND_MAZES.length;
+}
+
 // where each stage button sits: x, y, width, height
 function stageSelectLayout() {
-  const rowH = min(62, (height - 190) / ROUND_MAZES.length);
-  const gap = 6;
-  const cw = (width - 40 - gap * (SPECIES.length - 1)) / SPECIES.length;
-  return { top: 92, rowH: rowH, gap: gap, cw: cw, ch: rowH - 22 };
+  const rowCount = ROUND_MAZES.length + 2;
+  const rowH = min(62, (height - 190) / rowCount);
+  return { top: 92, rowH: rowH, gap: 6, ch: rowH - 22 };
 }
 
 function stageSelectRect(row, col) {
   const L = stageSelectLayout();
-  return [20 + col * (L.cw + L.gap), L.top + row * L.rowH + 16, L.cw, L.ch];
+  const cols = stageSelectColumnCount(row);
+  const cw = (width - 40 - L.gap * (cols - 1)) / cols;
+  const rowWidth = cols * cw + (cols - 1) * L.gap;
+  const startX = (width - rowWidth) / 2;
+  return [startX + col * (cw + L.gap), L.top + row * L.rowH + 16, cw, L.ch];
 }
 
 function stageSelectBackRect() {
@@ -2496,11 +2549,13 @@ function stageSelectTap(x, y) {
     closeStageSelect();
     return;
   }
-  for (let r = 0; r < ROUND_MAZES.length; r++) {
-    for (let c = 0; c < SPECIES.length; c++) {
+  const rowCount = ROUND_MAZES.length + 2;
+  for (let r = 0; r < rowCount; r++) {
+    for (let c = 0; c < stageSelectColumnCount(r); c++) {
       const q = stageSelectRect(r, c);
       if (x >= q[0] && x <= q[0] + q[2] && y >= q[1] && y <= q[1] + q[3]) {
-        chooseStage(r, c);
+        if (r < ROUND_MAZES.length) { chooseStage(r, c); }
+        else { chooseBonusRound(r - ROUND_MAZES.length, c); }
         return;
       }
     }
@@ -2509,17 +2564,21 @@ function stageSelectTap(x, y) {
 
 // keyboard on the stage-select screen
 function stageSelectKey() {
-  const rows = ROUND_MAZES.length, cols = SPECIES.length;
+  const rows = ROUND_MAZES.length + 2;
+  const cols = stageSelectColumnCount(stageSelectRow);
   if (keyCode === LEFT_ARROW || key === 'a' || key === 'A') {
     stageSelectCol = (stageSelectCol + cols - 1) % cols;
   } else if (keyCode === RIGHT_ARROW || key === 'd' || key === 'D') {
     stageSelectCol = (stageSelectCol + 1) % cols;
   } else if (keyCode === UP_ARROW || key === 'w' || key === 'W') {
     stageSelectRow = (stageSelectRow + rows - 1) % rows;
+    stageSelectCol = min(stageSelectCol, stageSelectColumnCount(stageSelectRow) - 1);
   } else if (keyCode === DOWN_ARROW || key === 's' || key === 'S') {
     stageSelectRow = (stageSelectRow + 1) % rows;
+    stageSelectCol = min(stageSelectCol, stageSelectColumnCount(stageSelectRow) - 1);
   } else if (key === ' ' || keyCode === ENTER) {
-    chooseStage(stageSelectRow, stageSelectCol);
+    if (stageSelectRow < ROUND_MAZES.length) { chooseStage(stageSelectRow, stageSelectCol); }
+    else { chooseBonusRound(stageSelectRow - ROUND_MAZES.length, stageSelectCol); }
   } else if (keyCode === ESCAPE || key === 'p' || key === 'P' || keyCode === BACKSPACE) {
     closeStageSelect();
   }
@@ -2534,25 +2593,31 @@ function drawStageSelect() {
   text('STAGE SELECT', width / 2, 34);
   fill(TEXT_COLOR);
   textSize(12);
-  text('Arrows + ENTER, or click   |   ESC = back', width / 2, 62);
+  text('Arrows + ENTER, or click   •   bonus rounds below   •   ESC = back', width / 2, 62);
 
   const L = stageSelectLayout();
   const moved = mouseX !== pmouseX || mouseY !== pmouseY;
   const curRow = floor(stage / SPECIES.length) % ROUND_MAZES.length;
   const curCol = stage % SPECIES.length;
-  for (let r = 0; r < ROUND_MAZES.length; r++) {
+  const rowCount = ROUND_MAZES.length + 2;
+  for (let r = 0; r < rowCount; r++) {
     fill(TITLE_COLOR);
     textAlign(LEFT, CENTER);
     textSize(12);
-    text('ROUND ' + (r + 1) + '  -  ' + ROUND_NAMES[r], 20, L.top + r * L.rowH + 6);
-    for (let c = 0; c < SPECIES.length; c++) {
+    if (r < ROUND_MAZES.length) {
+      text('STAGE ' + (r + 1) + '  -  ' + ROUND_NAMES[r], 20, L.top + r * L.rowH + 6);
+    } else {
+      const bonusName = r === ROUND_MAZES.length ? 'Sunda Pangolin' : 'Hawksbill Turtle';
+      text('BONUS ' + (r - ROUND_MAZES.length + 1) + '  -  ' + bonusName, 20, L.top + r * L.rowH + 6);
+    }
+    for (let c = 0; c < stageSelectColumnCount(r); c++) {
       const q = stageSelectRect(r, c);
       if (moved && mouseX >= q[0] && mouseX <= q[0] + q[2] && mouseY >= q[1] && mouseY <= q[1] + q[3]) {
         stageSelectRow = r;              // hovering with the mouse highlights a button
         stageSelectCol = c;
       }
       const on = r === stageSelectRow && c === stageSelectCol;
-      const here = r === curRow && c === curCol;      // the stage you were just playing
+      const here = r < ROUND_MAZES.length && r === curRow && c === curCol; // the stage you were just playing
       if (here && !on) {
         stroke(TITLE_COLOR);
         strokeWeight(2);
@@ -2565,9 +2630,9 @@ function drawStageSelect() {
       textAlign(CENTER, CENTER);
       fill(on ? BG_COLOR : TEXT_COLOR);
       textSize(16);
-      text('' + (c + 1), q[0] + q[2] / 2, q[1] + q[3] * 0.36);
+      text(r < ROUND_MAZES.length ? '' + (c + 1) : 'MAP ' + (c + 1), q[0] + q[2] / 2, q[1] + q[3] * 0.36);
       textSize(10);
-      text(SPECIES[c].name, q[0] + q[2] / 2, q[1] + q[3] * 0.72);
+      text(r < ROUND_MAZES.length ? SPECIES[c].name : ROUND_NAMES[c], q[0] + q[2] / 2, q[1] + q[3] * 0.72);
     }
   }
 
@@ -2594,6 +2659,7 @@ function estimateBonusSweepTiles(layout) {
   const rows = layout.maze;
   const cols = rows[0].length;
   const height = rows.length;
+  const cellCount = cols * height;
   const isOpen = id => {
     const ch = rows[floor(id / cols)][id % cols];
     return ch !== '#' && ch !== '-';
@@ -2603,65 +2669,50 @@ function estimateBonusSweepTiles(layout) {
     return ch === '.' || ch === 'o';
   };
   const start = layout.animal[1] * cols + layout.animal[0];
-  const swept = new Set();
-  if (hasPellet(start)) { swept.add(start); }
-  let current = start, routeTiles = 0;
-  let totalPellets = 0;
-  for (const row of rows) {
-    for (const ch of row) { if (ch === '.' || ch === 'o') { totalPellets++; } }
-  }
+  const distance = Array(cellCount).fill(-1);
+  const parent = Array(cellCount).fill(-1);
+  const queue = [start];
+  distance[start] = 0;
 
-  // Approximate a full clear by repeatedly taking the nearest uneaten pellet.
-  // Bound the search by the pellet count so the p5.js loop guard never sees an open-ended loop.
-  for (let sweep = 0; sweep < totalPellets && swept.size < totalPellets; sweep++) {
-    const distance = Array(cols * height).fill(-1);
-    const previous = Array(cols * height).fill(-1);
-    const queue = [current];
-    distance[current] = 0;
-    for (let head = 0; head < queue.length; head++) {
-      const at = queue[head], x = at % cols, y = floor(at / cols);
-      const neighbors = [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]];
-      if (layout.tunnelRows.includes(y) && x === 0) { neighbors.push([cols - 1, y]); }
-      if (layout.tunnelRows.includes(y) && x === cols - 1) { neighbors.push([0, y]); }
-      for (const [nx, ny] of neighbors) {
-        if (nx < 0 || nx >= cols || ny < 0 || ny >= height) { continue; }
-        const next = ny * cols + nx;
-        if (distance[next] < 0 && isOpen(next)) {
-          distance[next] = distance[at] + 1;
-          previous[next] = at;
-          queue.push(next);
-        }
+  // One bounded maze traversal replaces the repeated path searches that
+  // triggered p5.js's infinite-loop detector while opening bonus rounds.
+  for (let head = 0; head < queue.length; head++) {
+    const at = queue[head], x = at % cols, y = floor(at / cols);
+    const neighbors = [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]];
+    if (layout.tunnelRows.includes(y) && x === 0) { neighbors.push([cols - 1, y]); }
+    if (layout.tunnelRows.includes(y) && x === cols - 1) { neighbors.push([0, y]); }
+    for (const [nx, ny] of neighbors) {
+      if (nx < 0 || nx >= cols || ny < 0 || ny >= height) { continue; }
+      const next = ny * cols + nx;
+      if (distance[next] < 0 && isOpen(next)) {
+        distance[next] = distance[at] + 1;
+        parent[next] = at;
+        queue.push(next);
       }
     }
-
-    let target = -1, targetDistance = Infinity;
-    for (let id = 0; id < distance.length; id++) {
-      if (distance[id] >= 0 && distance[id] < targetDistance && hasPellet(id) && !swept.has(id)) {
-        target = id; // nearest distance first, then stable row-major tie order
-        targetDistance = distance[id];
-      }
-    }
-    if (target < 0) { break; }
-    if (target === current) { swept.add(target); continue; }
-
-    const path = [];
-    let at = target;
-    while (at !== current && at >= 0 && path.length < distance.length) {
-      path.push(at);
-      at = previous[at];
-    }
-    if (at !== current) { break; }
-    path.reverse();
-    routeTiles += path.length;
-    const sweptBeforePath = swept.size;
-    for (const id of path) { if (hasPellet(id)) { swept.add(id); } }
-    if (swept.size === sweptBeforePath) { break; }
-    current = target;
   }
-  return routeTiles;
+
+  // Approximate a full sweep with a tree walk over every branch containing food.
+  const needed = Array(cellCount).fill(false);
+  let farthestPellet = 0;
+  for (let id = 0; id < cellCount; id++) {
+    if (distance[id] >= 0 && hasPellet(id)) {
+      needed[id] = true;
+      farthestPellet = max(farthestPellet, distance[id]);
+    }
+  }
+  let neededEdges = 0;
+  for (let i = queue.length - 1; i > 0; i--) {
+    const id = queue[i];
+    if (needed[id]) {
+      needed[parent[id]] = true;
+      neededEdges++;
+    }
+  }
+  return max(0, 2 * neededEdges - farthestPellet);
 }
 
-function bonusSecondsForMaze(layout) {
+function bonusSecondsForMaze(layout, isSecondBonus) {
   // Preserve the first map's spare time and round each map's clear estimate to 5 seconds.
   const referenceTiles = estimateBonusSweepTiles(ROUND_MAZES[0]);
   const mazeTiles = estimateBonusSweepTiles(layout);
@@ -2669,7 +2720,8 @@ function bonusSecondsForMaze(layout) {
   const secondsPerTile = 1 / (effectiveBonusSpeed * 60);
   const extraSeconds = BONUS_SECONDS - referenceTiles * secondsPerTile;
   const targetSeconds = mazeTiles * secondsPerTile + extraSeconds;
-  return max(5, round(targetSeconds / 5) * 5);
+  const roundedSeconds = max(5, round(targetSeconds / 5) * 5);
+  return roundedSeconds + (isSecondBonus ? SECOND_BONUS_EXTRA_SECONDS : 0);
 }
 
 function startBonus() {
@@ -2680,7 +2732,7 @@ function startBonus() {
   want = null;
   fright = 0;
   poachers = [];
-  bonusTime = bonusSecondsForMaze(activeMazeLayout) * 60;
+  bonusTime = bonusSecondsForMaze(activeMazeLayout, bonusAnimal() === HAWKSBILL) * 60;
   bonusTotal = left;
   bonusEaten = 0;
   bonusWon = false;
@@ -3120,6 +3172,10 @@ function keyPressed() {
     nameEntryKey();
     return false;
   }
+  if (state === 'title' && (key === 'l' || key === 'L')) {
+    viewLeaderboard();
+    return false;
+  }
   if (state === 'over' && (key === 'l' || key === 'L')) {   // game over: view the leaderboard
     viewLeaderboard();
     return false;
@@ -3130,6 +3186,11 @@ function keyPressed() {
   }
   if (state === 'leaderboard') {       // any key leaves the leaderboard
     closeLeaderboard();
+    return false;
+  }
+  if ((key === 'l' || key === 'L') && canPause()) {
+    if (!paused) { setPaused(true); }
+    viewLeaderboard();
     return false;
   }
   // the secret stage-select screen takes over the keyboard while it's open
